@@ -1,0 +1,13 @@
+fastapi
+uvicorn
+opencv-python
+numpy
+pillow
+mss
+pywin32
+openai
+pandas
+duckdb
+pydantic
+python-dotenv
+websockets

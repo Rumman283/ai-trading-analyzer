@@ -1,0 +1,33 @@
+{
+  "name": "ai-trading-analyzer",
+  "version": "1.0.0",
+  "description": "Enterprise AI Trading Analyzer Desktop Platform",
+  "private": true,
+  "workspaces": [
+    "desktop",
+    "frontend"
+  ],
+  "scripts": {
+    "start": "npm run start:all",
+    "start:all": "concurrently \"npm run start:backend\" \"npm run start:frontend\" \"npm run start:desktop\"",
+    "start:backend": "cd backend && uvicorn main:app --reload --port 8000",
+    "start:frontend": "npm run dev --workspace=frontend",
+    "start:desktop": "npm run start --workspace=desktop",
+    "build": "npm run build --workspaces",
+    "lint": "eslint . --ext .ts,.tsx",
+    "format": "prettier --write \"**/*.{ts,tsx,json,md}\"",
+    "test": "npm run test --workspaces"
+  },
+  "devDependencies": {
+    "@types/estree": "^1.0.9",
+    "@types/json-schema": "^7.0.15",
+    "@types/react": "^19.2.17",
+    "concurrently": "^8.2.2",
+    "eslint": "^8.57.0",
+    "prettier": "^3.2.5",
+    "typescript": "^5.4.3"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
