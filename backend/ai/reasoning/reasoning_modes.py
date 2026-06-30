@@ -1,0 +1,11 @@
+from enum import Enum
+
+class ReasoningMode(str, Enum):
+    TECHNICAL = "TECHNICAL"
+    EDUCATIONAL = "EDUCATIONAL"
+    JOURNAL = "JOURNAL"
+    SCALPING = "SCALPING"
+    SWING = "SWING"
+    CONSERVATIVE = "CONSERVATIVE"
+    AGGRESSIVE = "AGGRESSIVE"
+    CUSTOM = "CUSTOM"

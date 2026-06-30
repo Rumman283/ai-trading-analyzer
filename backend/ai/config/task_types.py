@@ -1,0 +1,18 @@
+from enum import Enum
+
+class TaskType(str, Enum):
+    VISION = "VISION"
+    REASONING = "REASONING"
+    SUMMARY = "SUMMARY"
+    JOURNAL = "JOURNAL"
+    TRANSLATION = "TRANSLATION"
+    PATTERN_DETECTION = "PATTERN_DETECTION"
+    EXPLANATION = "EXPLANATION"
+    MEMORY = "MEMORY"
+    CONSENSUS = "CONSENSUS"
+
+class SelectionStrategy(str, Enum):
+    AUTOMATIC = "AUTOMATIC"
+    MANUAL = "MANUAL"
+    PRIORITY = "PRIORITY"
+    ROUND_ROBIN = "ROUND_ROBIN"

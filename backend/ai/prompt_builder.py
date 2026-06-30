@@ -1,4 +1,4 @@
-from context_schema import AIContext
+from .context_schema import AIContext
 
 class PromptBuilder:
     """

@@ -4,13 +4,14 @@ import sys
 import os
 
 # Add paths to sys.path to import engines
-sys.path.append(os.path.join(os.path.dirname(__file__), '../../core/market-structure-engine'))
-sys.path.append(os.path.join(os.path.dirname(__file__), '../../core/smc-engine'))
-sys.path.append(os.path.join(os.path.dirname(__file__), '../../core/indicator-engine'))
-sys.path.append(os.path.join(os.path.dirname(__file__), '../../core/mtf-engine'))
-sys.path.append(os.path.join(os.path.dirname(__file__), '../../core/decision-engine'))
-sys.path.append(os.path.join(os.path.dirname(__file__), '../../ai/explanation-engine'))
-sys.path.append(os.path.join(os.path.dirname(__file__), '../ai'))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../../core/market-structure-engine')))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../../core/smc-engine')))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../../core/indicator-engine')))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../../core/mtf-engine')))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../../core/decision-engine')))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../../ai/explanation-engine')))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../ai')))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))) # Add backend root
 
 from structure_tracker import StructureTracker
 from smc_engine import SMCEngine
@@ -19,12 +20,13 @@ from mtf_engine import MTFEngine
 from decision_engine import DecisionEngine
 from explanation_engine import ExplanationEngine
 
-# Safely load the new ContextBuilder without polluting sys.path which breaks ExplanationEngine
-import importlib.util
-spec = importlib.util.spec_from_file_location("new_ai_context_builder", os.path.join(os.path.dirname(__file__), '../ai/context_builder.py'))
-ai_cb_module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ai_cb_module)
-AIContextBuilder = ai_cb_module.ContextBuilder
+from ai.context_builder import ContextBuilder as AIContextBuilder
+
+from ai.config.config_manager import ConfigManager
+from ai.config.routing_engine import RoutingEngine
+from ai.providers.provider_manager import ProviderManager
+from ai.reasoning.reasoning_engine import ReasoningEngine
+from ai.reasoning.reasoning_modes import ReasoningMode
 
 import json
 from utils.candle_normalizer import normalize_history
@@ -67,8 +69,21 @@ class Pipeline:
             self.context_builder = AIContextBuilder()
             self.em.update_status("AIContext", "Waiting")
             
+            self.em.update_status("ReasoningEngine", "Initializing")
+            self.config_manager = ConfigManager()
+            # Force Mock Provider for integration testing without external requests
+            self.config_manager.set_override("default_provider", "MOCK")
+            self.config_manager.set_override("offline_mode", True)
+            
+            self.routing_engine = RoutingEngine(self.config_manager)
+            self.reasoning_engine = ReasoningEngine(self.routing_engine) 
+            self.em.update_status("ReasoningEngine", "Waiting")
+
+            
         except Exception as e:
-            pass
+            print(f"Error initializing engines: {e}")
+            import traceback
+            traceback.print_exc()
             
     def process_frame_data(self, raw_ohlc):
         results = {}
@@ -201,6 +216,33 @@ class Pipeline:
         except Exception as e:
             print(json.dumps({"type": "ENGINE_ERROR", "engine": "AIContext", "message": str(e), "trace": traceback.format_exc()}))
             self.em.update_status("AIContext", "Error")
+
+        # 8. AI Reasoning Engine (Step 18)
+        if 'ai_context' in results and 'ctx' in locals():
+            try:
+                self.em.update_status("ReasoningEngine", "Running")
+                t0 = time.time()
+                # Run Reasoning Engine in TECHNICAL mode
+                ai_resp, ai_trace = self.reasoning_engine.analyze(ctx, ReasoningMode.TECHNICAL)
+                performance['reasoning_latency'] = (time.time() - t0) * 1000
+                
+                # Append output to pipeline result
+                results['reasoning'] = {
+                    'response': ai_resp.model_dump(mode='json'),
+                    'trace': ai_trace.model_dump(mode='json'),
+                    'metrics': self.reasoning_engine.get_metrics()
+                }
+                
+                # Attach routing data for dashboard
+                routing_status = self.routing_engine.get_status()
+                routing_status['current_task'] = "REASONING"
+                routing_status['current_provider'] = ai_resp.provider
+                results['routing'] = routing_status
+                
+                self.em.update_status("ReasoningEngine", "Waiting")
+            except Exception as e:
+                print(json.dumps({"type": "ENGINE_ERROR", "engine": "ReasoningEngine", "message": str(e), "trace": traceback.format_exc()}))
+                self.em.update_status("ReasoningEngine", "Error")
 
         results['performance'] = performance
         return results
