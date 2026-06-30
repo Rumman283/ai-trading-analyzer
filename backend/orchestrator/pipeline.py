@@ -10,6 +10,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), '../../core/indicator-en
 sys.path.append(os.path.join(os.path.dirname(__file__), '../../core/mtf-engine'))
 sys.path.append(os.path.join(os.path.dirname(__file__), '../../core/decision-engine'))
 sys.path.append(os.path.join(os.path.dirname(__file__), '../../ai/explanation-engine'))
+sys.path.append(os.path.join(os.path.dirname(__file__), '../ai'))
 
 from structure_tracker import StructureTracker
 from smc_engine import SMCEngine
@@ -17,6 +18,13 @@ from indicator_engine import IndicatorEngine
 from mtf_engine import MTFEngine
 from decision_engine import DecisionEngine
 from explanation_engine import ExplanationEngine
+
+# Safely load the new ContextBuilder without polluting sys.path which breaks ExplanationEngine
+import importlib.util
+spec = importlib.util.spec_from_file_location("new_ai_context_builder", os.path.join(os.path.dirname(__file__), '../ai/context_builder.py'))
+ai_cb_module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ai_cb_module)
+AIContextBuilder = ai_cb_module.ContextBuilder
 
 import json
 from utils.candle_normalizer import normalize_history
@@ -54,6 +62,10 @@ class Pipeline:
             self.em.update_status("GPT", "Initializing")
             self.gpt_engine = ExplanationEngine()
             self.em.update_status("GPT", "Waiting")
+            
+            self.em.update_status("AIContext", "Initializing")
+            self.context_builder = AIContextBuilder()
+            self.em.update_status("AIContext", "Waiting")
             
         except Exception as e:
             pass
@@ -163,6 +175,32 @@ class Pipeline:
         except Exception as e:
             print(json.dumps({"type": "ENGINE_ERROR", "engine": "GPT", "message": str(e), "trace": traceback.format_exc()}))
             self.em.update_status("GPT", "Error")
+
+        # 7. AI Context Engine (Step 14)
+        ai_context = {}
+        try:
+            self.em.update_status("AIContext", "Running")
+            t0 = time.time()
+            engine_outputs = {
+                "metadata": {"symbol": "EURUSD", "timeframe": "1m", "processing_timestamp": time.time()},
+                "current_candle": ohlc_data[-1] if ohlc_data else {},
+                "market_structure": ms_out,
+                "smc": smc_out,
+                "indicators": ind_out,
+                "multi_timeframe": mtf_out,
+                "decision": decision_out,
+                "performance": performance,
+                "ohlc_history": ohlc_data
+            }
+            ctx = self.context_builder.build_context(engine_outputs)
+            performance['context_latency'] = (time.time() - t0) * 1000
+            
+            # Serialize completely as JSON dictionaries for IPC bridging
+            results['ai_context'] = ctx.model_dump(mode='json')
+            self.em.update_status("AIContext", "Waiting")
+        except Exception as e:
+            print(json.dumps({"type": "ENGINE_ERROR", "engine": "AIContext", "message": str(e), "trace": traceback.format_exc()}))
+            self.em.update_status("AIContext", "Error")
 
         results['performance'] = performance
         return results

@@ -1,13 +1,27 @@
 import { app, BrowserWindow } from 'electron';
 import * as path from 'path';
+import * as fs from 'fs';
+import * as http from 'http';
 import { registerIpcHandlers } from '../ipc/handlers';
 import { createTray } from '../tray';
 
 let mainWindow: BrowserWindow | null = null;
 
-const isDev = !app.isPackaged;
+// Use both NODE_ENV and app.isPackaged to reliably detect dev environment
+const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 
 function createWindow() {
+  const preloadPath = path.join(__dirname, '../preload/index.js');
+
+  console.log(`[Diagnostics] NODE_ENV: ${process.env.NODE_ENV}`);
+  console.log(`[Diagnostics] app.isPackaged: ${app.isPackaged}`);
+  console.log(`[Diagnostics] isDev: ${isDev}`);
+  console.log(`[Diagnostics] cwd: ${process.cwd()}`);
+  console.log(`[Diagnostics] __dirname: ${__dirname}`);
+  console.log(`[Diagnostics] app.getAppPath(): ${app.getAppPath()}`);
+  console.log(`[Diagnostics] preload path resolved: ${preloadPath}`);
+  console.log(`[Diagnostics] preload exists: ${fs.existsSync(preloadPath)}`);
+
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
@@ -15,18 +29,38 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: false, // Disable Node Integration for security
       contextIsolation: true, // Enforce Context Isolation
-      preload: path.join(__dirname, '../preload/index.js'),
+      preload: preloadPath,
       sandbox: true,
     },
   });
 
   if (isDev) {
-    // In dev, load Next.js localhost
-    mainWindow.loadURL('http://localhost:3000');
-    mainWindow.webContents.openDevTools({ mode: 'detach' });
+    const devUrl = 'http://127.0.0.1:3000'; // Force IPv4 to prevent ERR_CONNECTION_REFUSED on Node 17+ / Windows
+    console.log(`[Startup] Waiting for Next.js dev server at: ${devUrl}`);
+    
+    // In dev, wait for Next.js to be ready via HTTP polling before touching loadURL
+    const checkServer = () => {
+      const req = http.get(devUrl, (res) => {
+        console.log(`[Startup] Next.js dev server is ready (Status: ${res.statusCode}). Loading window...`);
+        mainWindow?.loadURL(devUrl).catch((err) => {
+          console.error(`[Startup] Final loadURL failed: ${err.message}`);
+        });
+        mainWindow?.webContents.openDevTools({ mode: 'detach' });
+      });
+      
+      req.on('error', (err) => {
+        console.log(`[Startup] Next.js dev server not ready yet. Retrying in 1s... (${err.message})`);
+        setTimeout(checkServer, 1000);
+      });
+    };
+    
+    checkServer();
   } else {
-    // In prod, load the static HTML file
-    mainWindow.loadFile(path.join(__dirname, '../../renderer/index.html'));
+    const prodPath = path.join(__dirname, '../../renderer/index.html');
+    console.log(`[Startup] Attempting to load production file at: ${prodPath}`);
+    mainWindow.loadFile(prodPath).catch((err) => {
+      console.error(`[Startup] Failed to load production file: ${err.message}`);
+    });
   }
 
   // Gracefully show window when ready
@@ -36,13 +70,24 @@ function createWindow() {
 
   // Diagnostics
   mainWindow.webContents.on('did-start-loading', () => console.log('[WebContents] did-start-loading'));
-  mainWindow.webContents.on('did-finish-load', () => {
-    console.log('[WebContents] did-finish-load');
+  mainWindow.webContents.on('did-finish-load', () => console.log('[WebContents] did-finish-load'));
+  
+  mainWindow.webContents.on('did-fail-load', (e, code, desc, url, isMainFrame) => {
+    console.error(`[WebContents] did-fail-load: ${code} - ${desc} for ${url} (MainFrame: ${isMainFrame})`);
   });
-  mainWindow.webContents.on('did-fail-load', (e, code, desc) => console.error(`[WebContents] did-fail-load: ${code} - ${desc}`));
-  mainWindow.webContents.on('render-process-gone', (e, details) => console.error(`[WebContents] render-process-gone: ${details.reason}`));
+  
+  mainWindow.webContents.on('render-process-gone', (e, details) => {
+    console.error(`[WebContents] render-process-gone: ${details.reason} (exitCode: ${details.exitCode})`);
+  });
+
+  mainWindow.on('unresponsive', () => console.error('[BrowserWindow] unresponsive'));
+  
   mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
     console.log(`[Renderer Console] [Level: ${level}] ${message} (${sourceId}:${line})`);
+  });
+  
+  mainWindow.webContents.on('page-title-updated', (e, title) => {
+    console.log(`[WebContents] page-title-updated: ${title}`);
   });
 
   mainWindow.on('closed', () => {
@@ -73,7 +118,11 @@ function startOrchestrator() {
       if (!line.trim()) return;
       try {
         const payload = JSON.parse(line);
-        console.log(`✔ JSON received: ${payload.type || 'Unknown payload type'}`);
+        if (payload.type === 'ENGINE_ERROR') {
+          console.error(`✔ ENGINE_ERROR full payload: ${line}`);
+        } else {
+          console.log(`✔ JSON received: ${payload.type || 'Unknown payload type'}`);
+        }
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('orchestrator-event', payload);
           console.log('✔ IPC event sent: orchestrator-event');
